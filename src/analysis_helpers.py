@@ -123,7 +123,7 @@ def simulate_participants(n_participants=60, seed=1):
 
     alpha = np.clip(rng.normal(0.78, 0.15, n_participants), 0.35, 1.15)
     lam = np.clip(rng.normal(1.8, 0.6, n_participants), 0.7, 3.5)
-    gamma = np.clip(rng.normal(0.75, 0.15, n_participants), 0.40, 1.10)
+    gamma = np.clip(rng.normal(0.70, 0.12, n_participants), 0.40, 0.95)
     k = np.clip(rng.normal(0.16, 0.07, n_participants), 0.03, 0.40)
 
     age_group = rng.choice(["18-24", "25-34", "35-44", "45+"],
