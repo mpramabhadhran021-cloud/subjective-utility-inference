@@ -440,7 +440,14 @@ def fit_structural_model(df, x0=(0.8, 1.8, 0.75, 0.25)):
 
     def nll(params):
         alpha, lam, gamma, beta = params
-        risky_value = prob_weight(p, gamma) * value_fn(risky, alpha, lam)
+        # Match the simulator's cumulative-prospect-theory decision
+        # weights for binary prospects with a zero reference outcome.
+        decision_weights = np.where(
+            risky >= 0,
+            prob_weight(p, gamma),
+            1.0 - prob_weight(1.0 - p, gamma),
+        )
+        risky_value = decision_weights * value_fn(risky, alpha, lam)
         certain_value = value_fn(certain, alpha, lam)
         logits = beta * (risky_value - certain_value)
         # Stable Bernoulli negative log-likelihood.
