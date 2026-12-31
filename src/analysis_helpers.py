@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from scipy.special import expit
 
 # --------------------------------------------------------------------------
 # 1. Experimental design
@@ -113,8 +114,8 @@ def simulate_participants(n_participants=60, seed=1):
     alpha : curvature of the value function (diminishing sensitivity).
             alpha < 1 -> concave in gains / convex in losses (standard).
     lam   : loss-aversion multiplier applied to the loss branch.
-    gamma : probability-weighting exponent (gamma < 1 -> overweight small
-            probabilities, underweight large ones -- inverse-S weighting).
+    gamma : Prelec probability-weighting curvature. For 0 < gamma < 1,
+            the one-parameter Prelec function can produce inverse-S weighting.
     k     : choice-sensitivity ("consistency") parameter for the logistic
             choice rule. Lower k -> noisier, less consistent choices.
     """
@@ -155,8 +156,21 @@ def value_fn(x, alpha, lam):
 
 
 def prob_weight(p, gamma):
-    """Simple one-parameter probability weighting function, w(p) = p**gamma."""
-    return np.power(p, gamma)
+    """
+    One-parameter Prelec probability-weighting function:
+        w(p) = exp(-(-log(p))**gamma).
+
+    For 0 < gamma < 1 this produces inverse-S weighting. Exact boundaries
+    are preserved: w(0)=0 and w(1)=1.
+    """
+    p = np.asarray(p, dtype=float)
+    if np.any((p < 0) | (p > 1)):
+        raise ValueError("Probabilities must lie in [0, 1].")
+    if np.any(np.asarray(gamma) <= 0):
+        raise ValueError("Prelec gamma must be strictly positive.")
+    clipped = np.clip(p, np.finfo(float).tiny, 1.0)
+    weighted = np.exp(-np.power(-np.log(clipped), gamma))
+    return np.where(p == 0, 0.0, np.where(p == 1, 1.0, weighted))
 
 
 def simulate_choices(design_df, participants_df, seed=2, noise_scale=0.6):
@@ -188,7 +202,7 @@ def simulate_choices(design_df, participants_df, seed=2, noise_scale=0.6):
             V_certain = value_fn(tr["certain_amount"], alpha, lam)
 
             diff = (V_risky - V_certain) / noise_scale
-            p_risky = 1.0 / (1.0 + np.exp(-k * diff))
+            p_risky = expit(k * diff)
             choice = "gamble" if rng.random() < p_risky else "certain"
 
             records.append({
@@ -375,7 +389,8 @@ def cluster_bootstrap_ci(df, participant_col, statistic_fn, n_boot=2000,
     """
     Percentile bootstrap that resamples PARTICIPANTS (clusters), not
     individual trials, since trials from the same participant are not
-    independent. `statistic_fn` takes a dataframe and returns a scalar.
+    independent. Returns the original-sample statistic and percentile
+    confidence limits, not the bootstrap mean.
     """
     rng = np.random.default_rng(seed)
     groups = {p: g for p, g in df.groupby(participant_col)}
@@ -389,7 +404,7 @@ def cluster_bootstrap_ci(df, participant_col, statistic_fn, n_boot=2000,
         stats[b] = statistic_fn(boot_df)
 
     lo, hi = np.percentile(stats, [100 * alpha / 2, 100 * (1 - alpha / 2)])
-    return float(np.mean(stats)), float(lo), float(hi)
+    return float(statistic_fn(df)), float(lo), float(hi)
 
 # --------------------------------------------------------------------------
 # 7. Structural choice model
@@ -401,7 +416,7 @@ def structural_choice_probability(params, probability, certain_amount, risky_out
     risky_value = prob_weight(probability, gamma) * value_fn(risky_outcome, alpha, lam)
     certain_value = value_fn(certain_amount, alpha, lam)
     diff = beta * (risky_value - certain_value)
-    return 1.0 / (1.0 + np.exp(-diff))
+    return expit(diff)
 
 
 def fit_structural_model(df, x0=(0.8, 1.8, 0.75, 0.25)):
@@ -414,9 +429,12 @@ def fit_structural_model(df, x0=(0.8, 1.8, 0.75, 0.25)):
     risky = df["risky_outcome"].to_numpy(dtype=float)
 
     def nll(params):
-        prob = structural_choice_probability(params, p, certain, risky)
-        prob = np.clip(prob, 1e-10, 1 - 1e-10)
-        return -np.sum(y * np.log(prob) + (1 - y) * np.log(1 - prob))
+        alpha, lam, gamma, beta = params
+        risky_value = prob_weight(p, gamma) * value_fn(risky, alpha, lam)
+        certain_value = value_fn(certain, alpha, lam)
+        logits = beta * (risky_value - certain_value)
+        # Stable Bernoulli negative log-likelihood.
+        return float(np.sum(np.logaddexp(0.0, logits) - y * logits))
 
     bounds = [(0.05, 2.0), (0.2, 5.0), (0.2, 2.0), (0.001, 5.0)]
     result = minimize(nll, x0=x0, bounds=bounds, method="L-BFGS-B")
