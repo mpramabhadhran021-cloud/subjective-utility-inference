@@ -413,6 +413,8 @@ def cluster_bootstrap_ci(df, participant_col, statistic_fn, n_boot=2000,
 def structural_choice_probability(params, probability, certain_amount, risky_outcome):
     """Return P(choose the risky option) for the structural model."""
     alpha, lam, gamma, beta = params
+    if not (0 < alpha and lam > 0 and gamma > 0 and beta > 0):
+        raise ValueError("Structural parameters must be strictly positive.")
     risky_value = prob_weight(probability, gamma) * value_fn(risky_outcome, alpha, lam)
     certain_value = value_fn(certain_amount, alpha, lam)
     diff = beta * (risky_value - certain_value)
