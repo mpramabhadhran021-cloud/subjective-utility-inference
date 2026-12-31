@@ -196,9 +196,12 @@ def simulate_choices(design_df, participants_df, seed=2, noise_scale=0.6):
         for trial_number, (_, tr) in enumerate(order.iterrows(), start=1):
             risky_outcome = tr["gain"] if tr["domain"] == "gain" else -tr["loss"]
             v_risky_outcome = value_fn(risky_outcome, alpha, lam)
-            w = prob_weight(tr["probability"], gamma)
-            V_risky = w * v_risky_outcome  # value_fn(0, ...) == 0, so the
-                                            # complementary branch drops out
+            # Cumulative prospect-theory decision weight for a binary
+            # prospect with a zero reference outcome.
+            p = tr["probability"]
+            w = (prob_weight(p, gamma) if risky_outcome >= 0
+                 else 1.0 - prob_weight(1.0 - p, gamma))
+            V_risky = w * v_risky_outcome  # the zero-outcome branch has value zero
             V_certain = value_fn(tr["certain_amount"], alpha, lam)
 
             diff = (V_risky - V_certain) / noise_scale
@@ -415,7 +418,12 @@ def structural_choice_probability(params, probability, certain_amount, risky_out
     alpha, lam, gamma, beta = params
     if not (0 < alpha and lam > 0 and gamma > 0 and beta > 0):
         raise ValueError("Structural parameters must be strictly positive.")
-    risky_value = prob_weight(probability, gamma) * value_fn(risky_outcome, alpha, lam)
+    # CPT decision weights differ by outcome domain for a binary prospect.
+    decision_weight = (
+        prob_weight(probability, gamma) if risky_outcome >= 0
+        else 1.0 - prob_weight(1.0 - probability, gamma)
+    )
+    risky_value = decision_weight * value_fn(risky_outcome, alpha, lam)
     certain_value = value_fn(certain_amount, alpha, lam)
     diff = beta * (risky_value - certain_value)
     return expit(diff)
